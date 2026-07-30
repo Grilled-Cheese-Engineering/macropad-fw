@@ -1,15 +1,11 @@
-/*********************************************************************
- Adafruit invests time and resources providing this open source code,
- please support Adafruit and open-source hardware by purchasing
- products from Adafruit!
-
- MIT license, check LICENSE for more information
- Copyright (c) 2019 Ha Thach for Adafruit Industries
- All text above, and the splash screen below must be included in
- any redistribution
-*********************************************************************/
-
 #include "Adafruit_TinyUSB.h"
+#include <Arduino.h>
+#include <bluefruit.h>
+
+BLEDis bledis;
+BLEHidAdafruit blehid;
+
+bool hasKeyPressed = false;
 
 bool lockhid = false;
 bool lockcons = false;
@@ -24,6 +20,34 @@ Adafruit_USBD_HID usb_hid;
 
 uint8_t keycode[6] = { 0 };
 int consumercode = 0;
+
+
+void startAdv(void) {
+    Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
+    Bluefruit.Advertising.addTxPower();
+    Bluefruit.Advertising.addAppearance(BLE_APPEARANCE_HID_KEYBOARD);
+    Bluefruit.Advertising.addService(blehid);
+    Bluefruit.Advertising.addName();
+    Bluefruit.Advertising.restartOnDisconnect(true);
+    Bluefruit.Advertising.setInterval(32, 244);
+    Bluefruit.Advertising.setFastTimeout(30);
+    Bluefruit.Advertising.start(0);
+}
+
+void set_keyboard_led(uint16_t conn_handle, uint8_t led_bitmap) {
+    (void)conn_handle;
+
+    // light up Red Led if any bits is set
+    if (led_bitmap)
+    {
+        ledOn(LED_RED);
+    } else
+    {
+        ledOff(LED_RED);
+    }
+}
+
+
 void setup() {
     if (!TinyUSBDevice.isInitialized()) TinyUSBDevice.begin(0);
 
@@ -52,6 +76,18 @@ void setup() {
     pinMode(9, INPUT_PULLUP);
     pinMode(10, INPUT_PULLUP);
 
+    Bluefruit.begin();
+    Bluefruit.setTxPower(4);
+
+    bledis.setManufacturer("Adafruit Industries");
+    bledis.setModel("Bluefruit Feather 52");
+    bledis.begin();
+
+
+    blehid.begin();
+    blehid.setKeyboardLedCallback(set_keyboard_led);
+
+    startAdv();
 }
 
 void loop()
@@ -140,10 +176,10 @@ void loop()
     }
 
     // not enumerated()/mounted() yet: nothing to do
-    if (!TinyUSBDevice.mounted())
-    {
-        return;
-    }
+    // if (!TinyUSBDevice.mounted())
+    // {
+    //     return;
+    // }
 
     if (!digitalRead(8)) {
         keycode[0] = HID_KEY_MUTE;
@@ -200,6 +236,7 @@ void loop()
 
     if (!lockhid || keycode[0] != 0) {
         usb_hid.keyboardReport(RID_KEYBOARD, 0, keycode);
+        blehid.keyboardReport(0, keycode);
         if (keycode[0] == 0) {
             lockhid = true;
         }
@@ -207,6 +244,7 @@ void loop()
 
     if (!lockcons || consumercode != 0) {
         usb_hid.sendReport16(RID_CONSUMER_CONTROL, consumercode);
+        blehid.consumerKeyPress(consumercode);
         if (consumercode == 0) {
             lockcons = true;
         }
