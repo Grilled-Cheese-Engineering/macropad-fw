@@ -1,8 +1,16 @@
 #include "Adafruit_TinyUSB.h"
 #include <Arduino.h>
 #include <bluefruit.h>
+#include <xiaobattery.h>
+#include <arduino-timer.h>
+
+Xiao battery;
+
+auto batTimer = timer_create_default();
+
 
 BLEDis bledis;
+BLEBas  blebas;
 BLEHidAdafruit blehid;
 
 bool hasKeyPressed = false;
@@ -21,12 +29,29 @@ Adafruit_USBD_HID usb_hid;
 uint8_t keycode[6] = { 0 };
 int consumercode = 0;
 
+int getLiPoPercentage(float voltage) {
+    float maxVolts = 4.2;
+    float minVolts = 3.3;
+
+    int percent = (int)((voltage - minVolts) / (maxVolts - minVolts) * 100.0);
+
+    if (percent > 100) percent = 100;
+    if (percent < 0)   percent = 0;
+
+    return percent;
+}
+
+bool setBatPercentage(void*) {
+    blebas.write(getLiPoPercentage(battery.GetBatteryVoltage()));
+    return true;
+}
 
 void startAdv(void) {
     Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
     Bluefruit.Advertising.addTxPower();
     Bluefruit.Advertising.addAppearance(BLE_APPEARANCE_HID_KEYBOARD);
     Bluefruit.Advertising.addService(blehid);
+    Bluefruit.setName("3x3 macro pad");
     Bluefruit.Advertising.addName();
     Bluefruit.Advertising.restartOnDisconnect(true);
     Bluefruit.Advertising.setInterval(32, 244);
@@ -36,13 +61,9 @@ void startAdv(void) {
 
 void set_keyboard_led(uint16_t conn_handle, uint8_t led_bitmap) {
     (void)conn_handle;
-
-    // light up Red Led if any bits is set
-    if (led_bitmap)
-    {
+    if (led_bitmap) {
         ledOn(LED_RED);
-    } else
-    {
+    } else {
         ledOff(LED_RED);
     }
 }
@@ -87,19 +108,24 @@ void setup() {
     blehid.begin();
     blehid.setKeyboardLedCallback(set_keyboard_led);
 
+    blebas.begin();
+    setBatPercentage(NULL);
+
+    batTimer.every(20000, setBatPercentage);
     startAdv();
 }
 
-void loop()
-{
+void loop() {
     #ifdef TINYUSB_NEED_POLLING_TASK
-    // Manual call tud_task since it isn't called by Core's background
     TinyUSBDevice.task();
     #endif
 
     int p[6] = { 0 };
     for (int i = 0; i < 6; i++)
     {
+        // Serial.print(analogRead(i));
+        // Serial.print(" ");
+
         if (i < 3)
         {
             if (analogRead(i) < 600)
@@ -120,6 +146,7 @@ void loop()
             }
         }
     }
+
 
     int buttonState[9] = { 0 };
     int row = -1;
@@ -164,15 +191,15 @@ void loop()
     if (!encLock && digitalRead(9) && !digitalRead(10))
     {
         encLock = true;
-        keycode[0] = HID_KEY_VOLUME_DOWN;
-        lockhid = false;
+        consumercode = HID_USAGE_CONSUMER_VOLUME_DECREMENT;
+        lockcons = false;
     }
 
     if (!encLock && !digitalRead(9) && digitalRead(10))
     {
         encLock = true;
-        keycode[0] = HID_KEY_VOLUME_UP;
-        lockhid = false;
+        consumercode = HID_USAGE_CONSUMER_VOLUME_INCREMENT;
+        lockcons = false;
     }
 
     // not enumerated()/mounted() yet: nothing to do
@@ -182,8 +209,8 @@ void loop()
     // }
 
     if (!digitalRead(8)) {
-        keycode[0] = HID_KEY_MUTE;
-        lockhid = false;
+        consumercode = HID_USAGE_CONSUMER_MUTE;
+        lockcons = false;
     }
 
 
@@ -244,7 +271,7 @@ void loop()
 
     if (!lockcons || consumercode != 0) {
         usb_hid.sendReport16(RID_CONSUMER_CONTROL, consumercode);
-        blehid.consumerKeyPress(consumercode);
+        blehid.consumerReport(consumercode);
         if (consumercode == 0) {
             lockcons = true;
         }
@@ -252,28 +279,29 @@ void loop()
 
     keycode[0] = 0;
     consumercode = 0;
-    delay(10);
+    delay(2);
 
+    // Serial.println("");
+    // Serial.print(num);
+    // Serial.print(" ");
+    // Serial.print(!digitalRead(8));
 
-    Serial.println("");
-    Serial.print(num);
-    Serial.print(" ");
-    Serial.print(!digitalRead(8));
+    // Serial.println("");
+    // Serial.print(buttonState[0]);
+    // Serial.print(buttonState[1]);
+    // Serial.print(buttonState[2]);
+    // Serial.println("");
 
-    Serial.println("");
-    Serial.print(buttonState[0]);
-    Serial.print(buttonState[1]);
-    Serial.print(buttonState[2]);
-    Serial.println("");
+    // Serial.print(buttonState[3]);
+    // Serial.print(buttonState[4]);
+    // Serial.print(buttonState[5]);
+    // Serial.println("");
 
-    Serial.print(buttonState[3]);
-    Serial.print(buttonState[4]);
-    Serial.print(buttonState[5]);
-    Serial.println("");
+    // Serial.print(buttonState[6]);
+    // Serial.print(buttonState[7]);
+    // Serial.print(buttonState[8]);
+    // Serial.println("");
+    // Serial.println("");
 
-    Serial.print(buttonState[6]);
-    Serial.print(buttonState[7]);
-    Serial.print(buttonState[8]);
-    Serial.println("");
-    Serial.println("");
+    batTimer.tick();
 }
